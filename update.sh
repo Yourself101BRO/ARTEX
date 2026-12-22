@@ -4,7 +4,12 @@
 # No manual DB migration needed — artex idempotently re-runs schema.sql on every start (with ADD COLUMN/CREATE
 # INDEX IF NOT EXISTS), so "restart equals migrate". Data (pgdata volume, ./data, ./skills) is not affected.
 set -euo pipefail
+# Keep newly created configuration files and temporary secret-bearing files private.
+umask 077
 cd "$(cd "$(dirname "$0")" && pwd)"
+# Never follow a configuration symlink; protect existing secrets before any edit.
+if [ -L .env ]; then printf "%s\n" "Refusing symlinked .env" >&2; exit 1; fi
+if [ -f .env ]; then chmod 600 .env; fi
 
 info(){ printf '\033[36m[*]\033[0m %s\n' "$*"; }
 ok(){   printf '\033[32m[+]\033[0m %s\n' "$*"; }
@@ -26,7 +31,7 @@ set_env(){
     { print }
     END { if (!found) print k "=" v }
   ' .env > "$tmp"
-  chmod --reference=.env "$tmp" 2>/dev/null || true
+  chmod 600 "$tmp"
   mv "$tmp" .env
 }
 
@@ -53,6 +58,8 @@ stamp_version(){
 # password with a stray CR.
 normalize_env(){
   [ -f .env ] || return 0
+  [ ! -L .env ] || die "refusing to modify symlinked .env"
+  chmod 600 .env
   grep -q $'\r' .env 2>/dev/null || return 0
   sed -i.bak 's/\r$//' .env && rm -f .env.bak
   ok ".env converted from CRLF to LF"
@@ -80,7 +87,7 @@ ensure_runner_token(){
 # ── Optional: sync the repo to the latest code (compose/scripts/local build sources all update through it) ───────
 sync_repo(){
   [ -d .git ] && command -v git >/dev/null 2>&1 || { warn "not a git working copy, skipping git pull"; return 0; }
-  if [ "$(ask 'Pull the latest code (git pull --ff-only)? (y/n)' y)" = y ]; then
+  if [ "$(ask 'Pull new code after reviewing the fork changes (git pull --ff-only)? (y/n)' n)" = y ]; then
     if ! git pull --ff-only; then
       # Continuing would rebuild the OLD tree and still print "Build complete":
       # exactly the silent stale upgrade this script exists to prevent.
@@ -243,6 +250,8 @@ update_docker(){
   docker buildx version >/dev/null 2>&1 \
     || die "docker buildx not detected; the image build needs it (see the Docker section of the README)"
   [ -f .env ] || die ".env not found; run ./install.sh first to complete the initial deployment"
+  [ ! -L .env ] || die "refusing to modify symlinked .env"
+  chmod 600 .env
 
   ensure_docker_engine
   normalize_env
@@ -287,10 +296,10 @@ update_local(){
 echo "=============================="
 echo "  ARTEX Update"
 echo "  1) Docker update (pull new image and rebuild)"
-echo "  2) Local update (rebuild with go)"
+echo "  2) Native update (disabled in hardened fork)"
 echo "=============================="
 case "$(ask 'Choose' 1)" in
   1) sync_repo; stamp_version; update_docker ;;
-  2) sync_repo; stamp_version; update_local ;;
+  2) die "Native updates are disabled in the hardened fork; use the isolated Docker deployment." ;;
   *) die "invalid choice" ;;
 esac
