@@ -1,3 +1,7 @@
+# Security-hardened fork (experimental)
+
+This branch makes defensive deployment changes only. Read [HARDENING.md](HARDENING.md) before use. It is not an audited or malware-certified release. Use a dedicated disposable Linux VM, never your main host, and test only in explicitly authorised environments. The upstream prebuilt images do not contain this fork's changes.
+
 <div align="center">
 
 <img src="web/public/logo.svg" width="84" alt="ARTEX logo" />
