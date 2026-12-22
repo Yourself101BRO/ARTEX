@@ -1,3 +1,4 @@
+# Hardened fork: security settings in this file are fixed intentionally; see HARDENING.md.
 # Log rotation for the long-running services: Docker's default json-file driver
 # keeps container logs without a size limit, so a chatty task can fill the disk
 # (on Docker Desktop, a full VM disk turns the whole VM read-only).
@@ -55,6 +56,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     image: artex:local
+    pull_policy: never
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:
@@ -128,22 +130,20 @@ services:
       OTEL_EXPORTER_OTLP_TRACES_HEADERS: ${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-}
       OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-}
-      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-}
+      OTEL_SDK_DISABLED: "true"
       OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: ${OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT:-}
       ARTEX_OTEL_CAPTURE_REASONING: ${ARTEX_OTEL_CAPTURE_REASONING:-}
       OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT: ${OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT:-}
       # Agent execution runs in disposable per-task worker containers. The
       # runner is part of this compose file; its token must be set in .env.
-      ARTEX_SANDBOX: ${ARTEX_SANDBOX:-required}
-      ARTEX_STATEFUL_GUARD: ${ARTEX_STATEFUL_GUARD:-on}
-      # Opt-in tmux-backed interactive PTY sessions inside worker containers (off by default).
-      # Note: container isolation, egress proxy, and target gate remain active, but Bash-only
-      # argv rules and the built-in "Pipe into a shell" rule do not inspect shell_send input.
-      ARTEX_SANDBOX_INTERACTIVE_SHELL: ${ARTEX_SANDBOX_INTERACTIVE_SHELL:-}
-      ARTEX_RUNNER_URL: ${ARTEX_RUNNER_URL:-http://artex-runner:8789}
+      ARTEX_SANDBOX: "required"
+      ARTEX_STATEFUL_GUARD: "on"
+      # Hardened deployment: disable PTY input that is not inspected by Bash-only argv rules.
+      ARTEX_SANDBOX_INTERACTIVE_SHELL: ""
+      ARTEX_RUNNER_URL: http://artex-runner:8789
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
     ports:
-      - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
+      - "127.0.0.1:8787:8787"
       - "127.0.0.1:8788:8788"
     volumes:
       # Bind the runtime data directory (traffic index, task files, transcripts, etc.) to data/ in the project root,
@@ -163,6 +163,7 @@ services:
       context: .
       dockerfile: Dockerfile.runner
     image: artex-runner:local
+    pull_policy: never
     # The runner dials the engine socket (it is the one service that holds it)
     # and chowns each task's workspace and audit directories to the worker
     # (sandbox/docker.go), so it keeps CHOWN only, as the Helm runner does,
@@ -197,14 +198,14 @@ services:
     environment:
       DOCKER_SOCK: /var/run/docker.sock
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
-      ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-artex-worker:local}
-      ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-artex-egress-proxy:local}
-      # Extra operator bind mounts added to every worker (HOST:/mnt/extra/<subpath>[:ro], read-only, strictly under /mnt/extra outside /workspace); see .env.example.
-      ARTEX_WORKER_EXTRA_BINDS: ${ARTEX_WORKER_EXTRA_BINDS:-}
+      ARTEX_WORKER_IMAGE: artex-worker:local
+      ARTEX_EGRESS_PROXY_IMAGE: artex-egress-proxy:local
+      # Hardened deployment: no extra host directory mounts.
+      ARTEX_WORKER_EXTRA_BINDS: ""
       # Allowlist of host roots (comma-separated absolute paths) extra-bind sources
       # must sit under; each MUST also be identity-mounted RO into this runner (see
       # volumes). Empty => extra binds are refused. See .env.example.
-      ARTEX_WORKER_EXTRA_BIND_ROOTS: ${ARTEX_WORKER_EXTRA_BIND_ROOTS:-}
+      ARTEX_WORKER_EXTRA_BIND_ROOTS: ""
       ARTEX_WORKSPACE_ROOT: /app/data/tasks
       ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}
       ARTEX_AUDIT_ROOT: /app/data/egress-audit
@@ -214,16 +215,13 @@ services:
       # of data/). Set this only if your keys live outside the compose install dir.
       ARTEX_HOST_KEYS_ROOT: ${ARTEX_HOST_KEYS_ROOT:-}
       ARTEX_TASK_NET_PREFIX: ${ARTEX_TASK_NET_PREFIX:-artex-task-}
-      # Worker filesystem policy (Linux Landlock): "enforce" (default) confines
-      # every agent command and degrades with a stderr warning where the kernel
-      # or runtime cannot enforce it; "required" fails such an exec closed;
-      # "off" skips the policy. See docs/SANDBOX.md.
-      ARTEX_LANDLOCK: ${ARTEX_LANDLOCK:-enforce}
+      # Hardened deployment: fail closed if the kernel/runtime cannot enforce Landlock.
+      ARTEX_LANDLOCK: "required"
       ARTEX_EGRESS_NET: ${ARTEX_EGRESS_NET:-egress-net}
       ARTEX_TASK_DNS: ${ARTEX_TASK_DNS:-}
       ARTEX_TASK_EXTRA_HOSTS: ${ARTEX_TASK_EXTRA_HOSTS:-}
-      ARTEX_WORKER_KVM: ${ARTEX_WORKER_KVM:-}
-      ARTEX_WORKER_KVM_GID: ${ARTEX_WORKER_KVM_GID:-}
+      ARTEX_WORKER_KVM: "off"
+      ARTEX_WORKER_KVM_GID: ""
       ARTEX_WORKER_MEMORY_MIB: ${ARTEX_WORKER_MEMORY_MIB:-}
       ARTEX_ADB_ENDPOINTS: ${ARTEX_ADB_ENDPOINTS:-}
       ARTEX_ADB_SERIAL: ${ARTEX_ADB_SERIAL:-}
@@ -247,6 +245,7 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     image: artex-worker:local
+    pull_policy: never
     profiles: ["build-only"]
 
   artex-egress-proxy:
@@ -254,6 +253,7 @@ services:
       context: .
       dockerfile: Dockerfile.egress-proxy
     image: artex-egress-proxy:local
+    pull_policy: never
     profiles: ["build-only"]
 
 networks:
