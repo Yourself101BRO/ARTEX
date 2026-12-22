@@ -1,3 +1,4 @@
+# Hardened fork: security settings in this file are fixed intentionally; see HARDENING.md.
 # ARTEX sandbox compatibility overlay.
 #
 # Since 0.7.1 the runner, worker and egress proxy are part of
@@ -27,8 +28,8 @@ services:
       artex-runner:
         condition: service_healthy
     environment:
-      ARTEX_SANDBOX: ${ARTEX_SANDBOX:-required}
-      ARTEX_RUNNER_URL: ${ARTEX_RUNNER_URL:-http://artex-runner:8789}
+      ARTEX_SANDBOX: "required"
+      ARTEX_RUNNER_URL: http://artex-runner:8789
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
 
   artex-runner:
@@ -36,6 +37,7 @@ services:
       context: .
       dockerfile: Dockerfile.runner
     image: artex-runner:local
+    pull_policy: never
     networks:
       - runner-net
     volumes:
@@ -52,14 +54,14 @@ services:
     environment:
       DOCKER_SOCK: /var/run/docker.sock
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
-      ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-artex-worker:local}
-      ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-artex-egress-proxy:local}
-      # Extra operator bind mounts added to every worker (HOST:/mnt/extra/<subpath>[:ro], read-only, strictly under /mnt/extra outside /workspace); see .env.example.
-      ARTEX_WORKER_EXTRA_BINDS: ${ARTEX_WORKER_EXTRA_BINDS:-}
+      ARTEX_WORKER_IMAGE: artex-worker:local
+      ARTEX_EGRESS_PROXY_IMAGE: artex-egress-proxy:local
+      # Hardened deployment: no extra host directory mounts.
+      ARTEX_WORKER_EXTRA_BINDS: ""
       # Allowlist of host roots (comma-separated absolute paths) extra-bind sources
       # must sit under; each MUST also be identity-mounted RO into this runner (see
       # volumes). Empty => extra binds are refused. See .env.example.
-      ARTEX_WORKER_EXTRA_BIND_ROOTS: ${ARTEX_WORKER_EXTRA_BIND_ROOTS:-}
+      ARTEX_WORKER_EXTRA_BIND_ROOTS: ""
       ARTEX_WORKSPACE_ROOT: /app/data/tasks
       ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}
       ARTEX_AUDIT_ROOT: /app/data/egress-audit
@@ -69,15 +71,12 @@ services:
       # of data/). Set this only if your keys live outside the compose install dir.
       ARTEX_HOST_KEYS_ROOT: ${ARTEX_HOST_KEYS_ROOT:-}
       ARTEX_TASK_NET_PREFIX: ${ARTEX_TASK_NET_PREFIX:-artex-task-}
-      # Worker filesystem policy (Linux Landlock): "enforce" (default) confines
-      # every agent command and degrades with a stderr warning where the kernel
-      # or runtime cannot enforce it; "required" fails such an exec closed;
-      # "off" skips the policy. See docs/SANDBOX.md.
-      ARTEX_LANDLOCK: ${ARTEX_LANDLOCK:-enforce}
+      # Hardened deployment: fail closed if the kernel/runtime cannot enforce Landlock.
+      ARTEX_LANDLOCK: "required"
       ARTEX_EGRESS_NET: ${ARTEX_EGRESS_NET:-egress-net}
       ARTEX_TASK_DNS: ${ARTEX_TASK_DNS:-}
-      ARTEX_WORKER_KVM: ${ARTEX_WORKER_KVM:-}
-      ARTEX_WORKER_KVM_GID: ${ARTEX_WORKER_KVM_GID:-}
+      ARTEX_WORKER_KVM: "off"
+      ARTEX_WORKER_KVM_GID: ""
       ARTEX_WORKER_MEMORY_MIB: ${ARTEX_WORKER_MEMORY_MIB:-}
       # Recording proxy on capture-net. While traffic capture is on, each task's
       # egress proxy joins that network, checks a request against the task scope
@@ -98,6 +97,7 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     image: artex-worker:local
+    pull_policy: never
     profiles: ["build-only"]
 
   artex-egress-proxy:
@@ -105,6 +105,7 @@ services:
       context: .
       dockerfile: Dockerfile.egress-proxy
     image: artex-egress-proxy:local
+    pull_policy: never
     profiles: ["build-only"]
 
 networks:
