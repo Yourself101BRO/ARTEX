@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # ARTEX install script: 1) all-Docker  2) local build & run
 set -euo pipefail
+# Keep newly created configuration files and temporary secret-bearing files private.
+umask 077
 cd "$(cd "$(dirname "$0")" && pwd)"
+# Never follow a configuration symlink; protect existing secrets before any edit.
+if [ -L .env ]; then printf "%s\n" "Refusing symlinked .env" >&2; exit 1; fi
+if [ -f .env ]; then chmod 600 .env; fi
 
 info(){ printf '\033[36m[*]\033[0m %s\n' "$*"; }
 ok(){   printf '\033[32m[+]\033[0m %s\n' "$*"; }
@@ -23,7 +28,7 @@ set_env(){
     { print }
     END { if (!found) print k "=" v }
   ' .env > "$tmp"
-  chmod --reference=.env "$tmp" 2>/dev/null || true
+  chmod 600 "$tmp"
   mv "$tmp" .env
 }
 
@@ -49,6 +54,8 @@ stamp_version(){
 # password with a stray CR. One conversion keeps the rest of the script simple.
 normalize_env(){
   [ -f .env ] || return 0
+  [ ! -L .env ] || die "refusing to modify symlinked .env"
+  chmod 600 .env
   grep -q $'\r' .env 2>/dev/null || return 0
   sed -i.bak 's/\r$//' .env && rm -f .env.bak
   ok ".env converted from CRLF to LF"
@@ -112,80 +119,7 @@ ensure_docker(){
     fi
     die "docker detected, but Compose v2 ('docker compose' plugin or standalone 'docker-compose' v2) was not found; install Docker Compose v2 and retry: https://docs.docker.com/compose/install/"
   fi
-  warn "docker not detected"
-  case "$(uname -s)" in
-    Linux)
-      if [ "$(ask 'Install Docker automatically? (y/n)' y)" = y ]; then
-        install_docker_linux
-        sudo usermod -aG docker "$USER" || true
-        if [ "$need_compose" != "0" ]; then
-          if ! detect_compose; then
-            if sudo docker compose version >/dev/null 2>&1; then
-              COMPOSE_CMD=(docker compose)
-            else
-              die "docker installed but Compose v2 ('docker compose' or standalone 'docker-compose' v2) is unavailable; install Compose v2 and retry"
-            fi
-          fi
-        fi
-        ok "Docker installed (re-login required for the group change to take effect)"
-      else
-        die "please install docker yourself and retry"
-      fi ;;
-    Darwin) die "on macOS please install Docker Desktop: https://www.docker.com/products/docker-desktop/" ;;
-    *)      die "please install docker yourself and retry" ;;
-  esac
-}
-
-# install_docker_linux uses get.docker.com only on the distros it supports. That
-# script keys its repo URL off /etc/os-release ID + codename, so on derivatives
-# such as Kali it writes a repo for a nonexistent release (debian kali-rolling)
-# and leaves apt broken. Other apt-based distros get the distro's own packages.
-install_docker_linux(){
-  local id="" id_like=""
-  if [ -r /etc/os-release ]; then
-    id="$(. /etc/os-release && echo "${ID:-}")"
-    id_like="$(. /etc/os-release && echo "${ID_LIKE:-}")"
-  fi
-  case "$id" in
-    ubuntu|debian|raspbian|centos|fedora|rhel|sles)
-      curl -fsSL https://get.docker.com | sh
-      return ;;
-  esac
-  command -v apt-get >/dev/null 2>&1 \
-    || die "automatic Docker install is not supported on '${id:-unknown}'; please install docker + the compose plugin yourself and retry"
-  info "'${id:-unknown}' (like: ${id_like:-n/a}) is not supported by get.docker.com; installing from the distro's apt repos"
-  # Drop a broken repo left by an earlier get.docker.com run (it fails every apt update).
-  # Match the URI and the distro id anywhere in the file: in a one-line .list entry
-  # they share a line, but in a deb822 .sources file the URIs and Suites fields are
-  # on separate lines. -w keeps "kali" matching inside "kali-rolling".
-  local f
-  for f in /etc/apt/sources.list.d/docker.list /etc/apt/sources.list.d/docker.sources; do
-    if [ -n "$id" ] && [ -f "$f" ] \
-      && grep -qF "download.docker.com/linux/debian" "$f" 2>/dev/null \
-      && grep -qwF "$id" "$f" 2>/dev/null; then
-      warn "removing broken Docker repo $f"
-      sudo rm -f "$f"
-    fi
-  done
-  sudo apt-get update
-  sudo apt-get install -y docker.io
-  # The compose v2 package name varies across Debian derivatives; take the first that exists.
-  local p
-  for p in docker-compose-plugin docker-compose-v2 docker-compose; do
-    if apt-cache madison "$p" 2>/dev/null | grep -q .; then
-      sudo apt-get install -y "$p" && break
-    fi
-  done
-  # docker.io only suggests buildx on some releases, and the image build needs it.
-  for p in docker-buildx-plugin docker-buildx; do
-    if apt-cache madison "$p" 2>/dev/null | grep -q .; then
-      sudo apt-get install -y "$p" && break
-    fi
-  done
-  # Kali (and some others) don't start services on package install.
-  if command -v systemctl >/dev/null 2>&1; then
-    sudo systemctl enable --now docker || true
-  fi
+  die "Docker is not installed. Install a reviewed Docker Engine and Compose from your OS/vendor packages before running this script. Automatic system changes are disabled in this fork."
 }
 
 # The Dockerfile uses --platform=$BUILDPLATFORM, which needs BuildKit. Without the
@@ -349,15 +283,15 @@ install_docker(){
   ensure_docker
   ensure_buildx
   ensure_docker_engine
+  [ ! -L .env ] || die "refusing to use symlinked .env"
+  if [ -f .env ]; then chmod 600 .env; fi
   normalize_env
   if [ ! -f .env ]; then
-    cp .env.example .env 2>/dev/null || true
-    local pw key
-    pw="$(ask 'Postgres password (press Enter to generate randomly)' "$(rand)")"
-    key="$(ask 'ANTHROPIC_API_KEY (may be empty, configure later in the UI)' '')"
-    sed -i.bak "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(sed_repl "$pw")|" .env
-    sed -i.bak "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=$(sed_repl "$key")|" .env
-    rm -f .env.bak
+    cp .env.example .env
+    chmod 600 .env
+    # Generate a random database password; LLM credentials belong in the authenticated UI.
+    set_env POSTGRES_PASSWORD "$(rand)"
+    info "Configure any LLM credentials after signing into the local UI."
     normalize_env
     ok ".env generated (POSTGRES_PASSWORD set)"
   else
@@ -448,10 +382,10 @@ JSON
 echo "=============================="
 echo "  ARTEX Install"
 echo "  1) All-Docker install"
-echo "  2) Run locally (go build)"
+echo "  2) Native installation (disabled in hardened fork)"
 echo "=============================="
 case "$(ask 'Choose' 1)" in
   1) install_docker ;;
-  2) install_local ;;
+  2) die "Native execution is disabled by the hardened installer; use the isolated Docker deployment in a dedicated Linux VM." ;;
   *) die "invalid choice" ;;
 esac
